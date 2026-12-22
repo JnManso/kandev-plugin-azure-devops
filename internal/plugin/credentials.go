@@ -29,8 +29,8 @@ type RepositoryLister interface {
 	List(ctx context.Context, workspaceID string, page pluginsdk.Page) ([]pluginsdk.Repository, *pluginsdk.PageInfo, error)
 }
 
-// Credentials resolves Git credentials for Azure Repos remotes of a verified
-// task session.
+// Credentials resolves Git credentials for Azure Repos remotes, either for a
+// verified task session or for a workspace-scoped sync request.
 type Credentials struct {
 	connections  *Connections
 	repositories func() RepositoryLister
@@ -86,12 +86,21 @@ func (c *Credentials) GetGitCredentialBinding(ctx context.Context, request *plug
 }
 
 // verify checks the request scope, the workspace connection, and that the
-// repository is an Azure Repos repository of the connected organization whose
-// path matches the requested one. It returns the verified connection.
+// requested path is an Azure Repos repository of the connected organization.
+// A task-scoped request must also name a repository row whose recorded remote
+// matches the path; a workspace-scoped request has no repository row to check.
+// It returns the verified connection.
 func (c *Credentials) verify(ctx context.Context, scope credentialScope) (store.Connection, error) {
-	if !strings.EqualFold(scope.ProviderID, ProviderID) || scope.WorkspaceID == "" || scope.TaskID == "" ||
-		scope.SessionID == "" || scope.RepositoryID == "" || !strings.EqualFold(scope.Host, azure.OrganizationHost) ||
-		!strings.HasPrefix(scope.Path, "/") {
+	if !strings.EqualFold(scope.ProviderID, ProviderID) || scope.WorkspaceID == "" ||
+		!strings.EqualFold(scope.Host, azure.OrganizationHost) || !strings.HasPrefix(scope.Path, "/") {
+		return store.Connection{}, ErrCredentialUnavailable
+	}
+	// A sync request carries only the workspace scope: no task, session, or
+	// repository row. It must still name a repository of the connected
+	// organization, but there is no repository row to cross-check. A request
+	// naming only some of the task scope is never valid.
+	workspaceScoped := scope.TaskID == "" && scope.SessionID == "" && scope.RepositoryID == ""
+	if !workspaceScoped && (scope.TaskID == "" || scope.SessionID == "" || scope.RepositoryID == "") {
 		return store.Connection{}, ErrCredentialUnavailable
 	}
 	_, connection, err := c.connections.Client(ctx, scope.WorkspaceID)
@@ -105,6 +114,9 @@ func (c *Credentials) verify(ctx context.Context, scope credentialScope) (store.
 	requested, err := azure.ParseRemoteURL("https://" + azure.OrganizationHost + scope.Path)
 	if err != nil || !strings.EqualFold(requested.Organization, organization) {
 		return store.Connection{}, ErrCredentialUnavailable
+	}
+	if workspaceScoped {
+		return connection, nil
 	}
 	repository, err := c.findRepository(ctx, scope.WorkspaceID, scope.RepositoryID)
 	if err != nil {
