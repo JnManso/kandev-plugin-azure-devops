@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Git credential resolution accepts a workspace-scoped request for host
+  sync: the workspace connection and organization checks still apply, and
+  the repository-row ownership check is skipped because a sync request
+  names no repository row. Task- and session-scoped requests keep the full
+  validation.
+
 ## [0.2.0] - 2026-11-20
 
 ### Added

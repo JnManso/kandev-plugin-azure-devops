@@ -82,3 +82,47 @@ func TestCredentialBindingChangesWhenThePATChanges(t *testing.T) {
 		t.Fatalf("second binding = %+v, %v", second, err)
 	}
 }
+
+func workspaceScopedRequest() *pluginsdk.ResolveGitCredentialRequest {
+	return &pluginsdk.ResolveGitCredentialRequest{
+		ProviderID: "azure_devops", WorkspaceID: "ws-1",
+		Host: "dev.azure.com", Path: "/acme/Platform%20Team/_git/api",
+	}
+}
+
+// TestResolveGitCredentialIssuesWorkspaceScopedCredentialForSync covers the
+// sync path: a request scoped to the workspace only — no task, session, or
+// repository row — resolves the workspace PAT when the repository belongs to
+// the connected organization.
+func TestResolveGitCredentialIssuesWorkspaceScopedCredentialForSync(t *testing.T) {
+	h := newHarness(t)
+	h.connect("ws-1")
+	response, err := h.runtime.ResolveGitCredential(context.Background(), workspaceScopedRequest())
+	if err != nil {
+		t.Fatalf("ResolveGitCredential() workspace-scoped error = %v", err)
+	}
+	if response.Username != "kandev" || response.Secret != "good-pat" || response.ExpiresAt == "" {
+		t.Fatalf("workspace-scoped credential = %+v", response)
+	}
+}
+
+// TestResolveGitCredentialWorkspaceScopedFailsWithoutConnection confirms a
+// workspace-scoped request for a workspace with no connection fails closed.
+func TestResolveGitCredentialWorkspaceScopedFailsWithoutConnection(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.runtime.ResolveGitCredential(context.Background(), workspaceScopedRequest()); err == nil {
+		t.Fatal("workspace-scoped credential issued without a connection")
+	}
+}
+
+// TestResolveGitCredentialWorkspaceScopedRejectsOtherOrganization confirms the
+// organization check still applies when there is no repository row.
+func TestResolveGitCredentialWorkspaceScopedRejectsOtherOrganization(t *testing.T) {
+	h := newHarness(t)
+	h.connect("ws-1")
+	request := workspaceScopedRequest()
+	request.Path = "/other/Platform%20Team/_git/api"
+	if _, err := h.runtime.ResolveGitCredential(context.Background(), request); err == nil {
+		t.Fatal("workspace-scoped credential issued for another organization")
+	}
+}
